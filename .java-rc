@@ -55,11 +55,39 @@ unset_java_home() {
 defn ujh unset_java_home
 defn jhu unset_java_home
 
+# Set JAVA_HOME without starting a JVM (`set_java_home` costs ~0.5s): resolve
+# jenv's selected version, falling back to `/usr/libexec/java_home` (macOS),
+# then the JVM-based `set_java_home`.
+set_java_home_fast() {
+  local v=
+  [ -r "$HOME/.jenv/version" ] && read -r v < "$HOME/.jenv/version"
+  if [ -n "$v" ] && [ "$v" != system ] && [ -d "$HOME/.jenv/versions/$v" ]; then
+    local p="$HOME/.jenv/versions/$v"
+    if [ -L "$p" ]; then
+      p="$(readlink -f "$p")"
+    fi
+    export JAVA_HOME="$p"
+  elif [ -x /usr/libexec/java_home ]; then
+    export JAVA_HOME="$(/usr/libexec/java_home 2>/dev/null)"
+  else
+    set_java_home
+  fi
+}
+defn sjhf set_java_home_fast
+
 prepend_to_path "$HOME/.jenv/bin"
 
 if which jenv &>/dev/null; then
-  eval "$(jenv init -)"
-  set_java_home
+  # `jenv init -` runs `jenv rehash` and emits a `jenv refresh-plugins` line, ~0.2s
+  # per shell; cache the (otherwise static) init output, minus that line.
+  _jenv_init() {
+    jenv init - --no-rehash | grep -v 'jenv refresh-plugins'
+  }
+  EVAL_CACHED_BIN="$(command -v jenv)"
+  eval_cached jenv-init _jenv_init
+  unset EVAL_CACHED_BIN
+  unset -f _jenv_init
+  set_java_home_fast
 fi
 
 defn gas ./gradlew assemble
